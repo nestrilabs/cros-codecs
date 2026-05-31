@@ -35,10 +35,10 @@ use gbm_sys::gbm_import_fd_data;
 #[cfg(feature = "vaapi")]
 use gbm_sys::gbm_import_fd_modifier_data;
 use gbm_sys::{
-    gbm_bo, gbm_bo_create, gbm_bo_destroy, gbm_bo_flags, gbm_bo_get_fd, gbm_bo_get_height,
-    gbm_bo_get_modifier, gbm_bo_get_offset, gbm_bo_get_stride_for_plane, gbm_bo_get_width,
-    gbm_bo_import, gbm_bo_map, gbm_bo_transfer_flags, gbm_bo_unmap, gbm_create_device, gbm_device,
-    gbm_device_destroy,
+    gbm_bo, gbm_bo_create, gbm_bo_create_with_modifiers2, gbm_bo_destroy, gbm_bo_flags,
+    gbm_bo_get_fd, gbm_bo_get_height, gbm_bo_get_modifier, gbm_bo_get_offset,
+    gbm_bo_get_stride_for_plane, gbm_bo_get_width, gbm_bo_import, gbm_bo_map,
+    gbm_bo_transfer_flags, gbm_bo_unmap, gbm_create_device, gbm_device, gbm_device_destroy,
 };
 #[cfg(feature = "vaapi")]
 use libva::{
@@ -532,18 +532,57 @@ impl GbmDevice {
             // try to map it.
             // SAFETY: This should be safe because we would not instantiate a GbmDevice unless the
             // call to gbm_create_device was successful.
+
+            const DRM_FORMAT_MOD_INVALID: u64 = ((1u64) << 56) - 1;
+
+            let usage_flag = if usage == GbmUsage::Decode {
+                GBM_BO_USE_HW_VIDEO_DECODER
+            } else {
+                GBM_BO_USE_HW_VIDEO_ENCODER
+            };
+
+            // Try with modifiers first
             let bo = unsafe {
-                gbm_bo_create(
-                    self.device,
-                    coded_resolution.width,
-                    coded_resolution.height,
-                    u32::from(fourcc),
-                    if usage == GbmUsage::Decode {
-                        GBM_BO_USE_HW_VIDEO_DECODER
+                let modifiers = [
+                    DRM_FORMAT_MOD_INVALID, // Let the driver choose
+                ];
+
+                let mut bo: *mut gbm_bo = std::ptr::null_mut();
+
+                for &modifier in &modifiers {
+                    let modifiers_ptr = if modifier == DRM_FORMAT_MOD_INVALID {
+                        std::ptr::null()
                     } else {
-                        GBM_BO_USE_HW_VIDEO_ENCODER
-                    },
-                )
+                        &modifier as *const u64
+                    };
+
+                    bo = gbm_bo_create_with_modifiers2(
+                        self.device,
+                        coded_resolution.width,
+                        coded_resolution.height,
+                        u32::from(fourcc),
+                        modifiers_ptr,
+                        if modifiers_ptr.is_null() { 0 } else { 1 },
+                        usage_flag,
+                    );
+
+                    if !bo.is_null() {
+                        break;
+                    }
+                }
+
+                // Fallback to legacy gbm_bo_create if modifiers didn't work
+                if bo.is_null() {
+                    gbm_bo_create(
+                        self.device,
+                        coded_resolution.width,
+                        coded_resolution.height,
+                        u32::from(fourcc),
+                        usage_flag,
+                    )
+                } else {
+                    bo
+                }
             };
             if bo.is_null() {
                 return Err(format!(
