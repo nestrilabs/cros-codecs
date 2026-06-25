@@ -180,7 +180,7 @@ impl<V: VideoFrame> VaapiDecodedHandle<V> {
         }
     }
 
-    pub(crate) fn surface(&self) -> &Surface<<V as VideoFrame>::MemDescriptor> {
+    pub fn surface(&self) -> &Surface<<V as VideoFrame>::MemDescriptor> {
         self.state.surface()
     }
 
