@@ -203,8 +203,8 @@ impl<V: VideoFrame> VaapiBackend<V> {
     pub(crate) fn new(display: Rc<libva::Display>, supports_context_reuse: bool) -> Self {
         let init_stream_info = StreamInfo {
             format: DecodedFormat::NV12,
-            coded_resolution: Resolution::from((16, 16)),
-            display_resolution: Resolution::from((16, 16)),
+            coded_resolution: Resolution::from((64, 64)),
+            display_resolution: Resolution::from((64, 64)),
             min_num_frames: 1,
         };
         let config = display
