@@ -719,14 +719,28 @@ where
                 .len()
             + self.codec.rps.ref_pic_set_st_foll[0..self.codec.rps.num_poc_st_foll].len();
 
+        // `entries` is every picture the DPB holds, not every picture the
+        // stream still references: one held only for output, or one the loop
+        // above has just marked unused per 8.3.2, is still an entry. So a DPB
+        // longer than the RPS is ordinary operation and says nothing about the
+        // stream - it fired on every picture of a stream that decoded
+        // correctly, which is the whole of what it was reporting.
+        //
+        // The other direction is the one NOTE 5 is about: more entries across
+        // the RPS lists than pictures to put in them means a picture was
+        // listed twice, which the specification forbids.
         let dpb_len = self.codec.dpb.entries().len();
-        if dpb_len != total_rps_len {
+        if total_rps_len > dpb_len {
             log::warn!(
-                "The total RPS length {} is not the same as the DPB length {}",
-                total_rps_len,
-                dpb_len
+                "The RPS lists hold {total_rps_len} pictures but the DPB has {dpb_len}: a \
+                 reference pic is in more than one RPS list, which is against the \
+                 specification. See 8.3.2. NOTE 5"
             );
-            log::warn!("A reference pic may be in more than one RPS list. This is against the specification. See 8.3.2. NOTE 5")
+        } else if total_rps_len < dpb_len {
+            log::trace!(
+                "DPB has {dpb_len} pictures, RPS lists {total_rps_len}: the rest are held for \
+                 output or no longer referenced"
+            );
         }
 
         // According to Chromium, unavailable reference pictures are handled by
