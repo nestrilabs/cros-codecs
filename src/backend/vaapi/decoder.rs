@@ -73,7 +73,6 @@ pub(crate) trait VaStreamInfo {
     /// Returns the VA profile of the stream.
     fn va_profile(&self) -> anyhow::Result<i32>;
     /// Returns the RT format of the stream.
-    #[allow(dead_code)]
     fn rt_format(&self) -> anyhow::Result<u32>;
     /// Returns the minimum number of surfaces required to decode the stream.
     fn min_num_surfaces(&self) -> usize;
@@ -190,6 +189,18 @@ impl<V: VideoFrame> VaapiDecodedHandle<V> {
     }
 }
 
+/// The decoded format a caller should allocate for `rt_format`.
+///
+/// Taken from `FORMAT_MAP`, which lists the pairs this backend can produce, so
+/// a caller that follows `StreamInfo::format` allocates something the context
+/// it was just given can actually write into.
+fn decoded_format_for_rt(rt_format: u32) -> Option<DecodedFormat> {
+    super::FORMAT_MAP
+        .iter()
+        .find(|entry| entry.rt_format == rt_format)
+        .map(|entry| entry.decoded_format)
+}
+
 pub struct VaapiBackend<V: VideoFrame> {
     pub display: Rc<Display>,
     pub context: Rc<Context>,
@@ -247,13 +258,21 @@ impl<V: VideoFrame> VaapiBackend<V> {
         self.stream_info.min_num_frames = stream_params.min_num_surfaces();
 
         // TODO: Handle context re-use
-        // TODO: We should obtain RT_FORMAT from stream_info
+
+        // The RT format comes from the stream, not from a constant. Every
+        // codec already works it out from the bit depth and chroma format --
+        // that is what `rt_format` is -- and hardcoding YUV420 here meant a
+        // ten-bit stream got an eight-bit context and failed at the first
+        // picture with `invalid parameter`, whatever the caller allocated.
+        let rt_format = stream_params.rt_format().map_err(|e| anyhow!("{e}"))?;
+        self.stream_info.format = decoded_format_for_rt(rt_format)
+            .ok_or_else(|| anyhow!("no decoded format for RT format {rt_format:#x}"))?;
         let config = self
             .display
             .create_config(
                 vec![libva::VAConfigAttrib {
                     type_: libva::VAConfigAttribType::VAConfigAttribRTFormat,
-                    value: libva::VA_RT_FORMAT_YUV420,
+                    value: rt_format,
                 }],
                 stream_params.va_profile().map_err(|_| anyhow!("Could not get VAProfile!"))?,
                 libva::VAEntrypoint::VAEntrypointVLD,
